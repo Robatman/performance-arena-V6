@@ -189,9 +189,16 @@ export default function ExcelUpload({ onClose }: { onClose?: () => void }) {
       try {
         const wb = XLSX.read(new Uint8Array(ev.target?.result as ArrayBuffer), { type:"array" });
         const MONTHS_RE_XL = /jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|ene|abr|ago|dic/i;
-        const mName = wb.SheetNames.find(n => /week|kpi|metric/i.test(n))
-          || wb.SheetNames.find(n => MONTHS_RE_XL.test(n))
-          || wb.SheetNames.find(n => !/coach|attrition|staff|manager/i.test(n))
+        // La hoja de métricas debe tener la columna de agente: el archivo puede traer hojas de notas
+        // cuyo nombre también dice "metric" (p.ej. "Metricas establecidas").
+        const hasGameId = (n: string) => {
+          const head: any[] = (XLSX.utils.sheet_to_json(wb.Sheets[n], { header:1, defval:"" })[0] as any[]) || [];
+          return !!findCol(head.map(String), "Game ID", "gameid", "game_id", "Login");
+        };
+        const candidates = wb.SheetNames.filter(n => !/coach|attrition|staff|manager/i.test(n) && hasGameId(n));
+        const mName = candidates.find(n => /week|kpi|metric/i.test(n))
+          || candidates.find(n => MONTHS_RE_XL.test(n))
+          || candidates[0]
           || wb.SheetNames[0];
         const ms = wb.Sheets[mName];
         if (!ms) { setErrors([`No hoja de métricas. Hojas: ${wb.SheetNames.join(", ")}`]); setStage("error"); return; }
@@ -252,6 +259,10 @@ export default function ExcelUpload({ onClose }: { onClose?: () => void }) {
             };
           });
 
+        // Filas repetidas del mismo agente: se toma solo la primera para no pagar doble
+        const seen = new Set<string>();
+        const unique = processed.filter(a => { const k = a.game_id.toUpperCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+
         const csName = wb.SheetNames.find(n => /coach|attrition/i.test(n)) || "";
         let parsedCoaches: CoachRow[] = [];
         if (csName && wb.Sheets[csName]) {
@@ -271,7 +282,7 @@ export default function ExcelUpload({ onClose }: { onClose?: () => void }) {
 
         // Sin agentes nuevos no hay nada que elegir: evita que "Subir otra semana" deje el botón bloqueado
         if (!processed.some(x => x.is_new)) setImportNew("none");
-        setAgents(processed); setCoaches(parsedCoaches); setStage("preview");
+        setAgents(unique); setCoaches(parsedCoaches); setStage("preview");
       } catch(err) { setErrors([`Error: ${err}`]); setStage("error"); }
     };
     reader.readAsArrayBuffer(f);

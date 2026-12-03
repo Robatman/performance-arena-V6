@@ -11,6 +11,7 @@ import { buildSeasonArchive } from "./seasonArchive";
 import { calcScoreCoins, inSeason, spentCoins, usedRedemptions, extraRedemptions } from "./coinsCalc";
 import { claimStock as claimStockRaw, releaseStock as releaseStockRaw } from "./stockClaim";
 import { KPI_FULL, KPI_WEEK_MAX, kpiMid, weekTone, CATEGORY_GATES, unlockedCategory, MAX_REDEMPTIONS, STREAK_BONUS, STREAK_MIN_PTS, streakProgress } from "./kpiPoints";
+import { compareWeeks } from "./kpiPoints";
 import CoachingSessions from "./components/CoachingSessions";
 import StaffStore from "./components/StaffStore";
 import StaffPointsReport from "./components/StaffPointsReport";
@@ -2960,12 +2961,12 @@ export default function App(){
       safeGet(()=>db.getAllWeeks()),
       safeGet(()=>db.getAgentActivityRegistrations(agent.game_id)),
     ]);
-    const uniqueWeeks=[...new Set((allWeeksData||[]).map((r)=>r.week).filter(Boolean))].sort().reverse();
+    const uniqueWeeks=[...new Set((allWeeksData||[]).map((r)=>r.week).filter(Boolean))].sort(compareWeeks).reverse();
     const lastWeek=uniqueWeeks[0]||"";
     setAvailableWeeks(uniqueWeeks);
     setLastEvaluatedWeek(lastWeek);
     setSelectedWeek(lastWeek);
-    setAgentWeeklyMetrics(wm||[]);
+    setAgentWeeklyMetrics([...(wm||[])].sort((a,b)=>compareWeeks(a.week,b.week)));
     setAgentRiddleAnswers(ra||[]);
     setAgentTaskSubmissions(ts||[]);
     setAgentActivityRegistrations(ar||[]);

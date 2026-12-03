@@ -1,3 +1,4 @@
+import { compareWeeks } from "../kpiPoints";
 import { useState, useEffect } from "react";
 import { pageAll } from "../pageAll";
 
@@ -364,7 +365,7 @@ export default function GeneralReport() {
       ]);
       const enriched = (data||[]).map((m: any) => ({ ...m, username: m.username || m.game_id }));
       setMetrics(enriched);
-      setWeeks([...new Set(enriched.map((m: any) => m.week))].sort().reverse() as string[]);
+      setWeeks([...new Set(enriched.map((m: any) => m.week))].sort((a: any, b: any) => compareWeeks(b, a)) as string[]);
       setKudosData(kudos||[]);
       setReferralsData(refs||[]);
     } catch { setMetrics([]); }
