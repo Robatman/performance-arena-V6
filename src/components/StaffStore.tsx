@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { useState, useEffect } from "react";
+import { claimStock as claimStockRaw, releaseStock as releaseStockRaw, applyStockEdit as applyStockEditRaw } from "../stockClaim";
 
 const SUPABASE_URL = "https://dxwjjptjyhiitejupvaq.supabase.co";
 const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR4d2pqcHRqeWhpaXRlanVwdmFxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY5ODgwMjEsImV4cCI6MjA5MjU2NDAyMX0.UgQDse6To0oe49llGDC7e9jYO1_bR6gxk-YcE6h7Bn8";
@@ -130,7 +131,10 @@ function StoreView({ user, staffProfile, onCoinsUpdate }) {
       const freshCoins = fresh.coins ?? 0;
       if (freshCoins < cost) { showToast("No tienes suficientes coins"); return; }
       const newCoins = freshCoins - cost;
-      await db.updateCoins(fresh.id, newCoins);
+      // Aparta la pieza de forma atómica ANTES de cobrar: si se agotó, no se cobra nada.
+      const claim = await claimStockRaw(sbFetch, reward.id).catch(()=>({ok:false,error:true}));
+      if (!claim.ok) { showToast(claim.soldOut ? "Agotado: otra persona se llevó la última pieza" : "No se pudo apartar el premio"); await load(); return; }
+      try { await db.updateCoins(fresh.id, newCoins); } catch(e){ await releaseStockRaw(sbFetch, reward.id); throw e; }
       await Promise.all([
         db.createRedemption({
           staff_game_id: user.gameId,
@@ -146,9 +150,6 @@ function StoreView({ user, staffProfile, onCoinsUpdate }) {
           description: `Canjeó: ${reward.name}`,
           status: "approved",
         }),
-        (reward.stock||0) < 999
-          ? db.updateReward(reward.id, { stock: Math.max(0, (reward.stock||0)-1) })
-          : Promise.resolve(),
       ]);
       onCoinsUpdate(newCoins);
       showToast(`✅ ${reward.name} canjeado! Pendiente de aprobación.`);
@@ -340,7 +341,12 @@ function AdminStoreView({ user }) {
 
   const saveEdit = async (id:string) => {
     try {
-      await db.updateReward(id, editData);
+      const { stock: newStock, ...rest } = editData;
+      if (Object.keys(rest).length) await db.updateReward(id, rest);
+      if (newStock !== undefined) {
+        const before = rewards.find(x => x.id === id)?.stock ?? 0;
+        await applyStockEditRaw(sbFetch, id, Number(before), Number(newStock));
+      }
       setEditId(null);
       await load();
       showToast("Premio actualizado");
@@ -349,9 +355,12 @@ function AdminStoreView({ user }) {
 
   const toggleActive = async (r:any) => {
     try {
-      await db.updateReward(r.id, { is_active: !r.is_active });
+      // Lee el estado real (no el de la pantalla) para no invertirlo por error con una lista vieja.
+      const cur = await sbFetch(`reward_catalog?id=eq.${r.id}&select=is_active`);
+      const nowActive = !(cur?.[0]?.is_active);
+      await db.updateReward(r.id, { is_active: nowActive });
       await load();
-      showToast(r.is_active?"Premio ocultado":"Premio activado");
+      showToast(nowActive?"Premio activado":"Premio ocultado");
     } catch(e){ showToast("Error"); }
   };
 

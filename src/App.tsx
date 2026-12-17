@@ -9,7 +9,7 @@ import { pageAll } from "./pageAll";
 import CoachUsageBoard from "./components/CoachUsageBoard";
 import { buildSeasonArchive } from "./seasonArchive";
 import { calcScoreCoins, inSeason, spentCoins, usedRedemptions, extraRedemptions } from "./coinsCalc";
-import { claimStock as claimStockRaw, releaseStock as releaseStockRaw } from "./stockClaim";
+import { claimStock as claimStockRaw, releaseStock as releaseStockRaw, applyStockEdit as applyStockEditRaw } from "./stockClaim";
 import { KPI_FULL, KPI_WEEK_MAX, kpiMid, weekTone, CATEGORY_GATES, unlockedCategory, MAX_REDEMPTIONS, STREAK_BONUS, STREAK_MIN_PTS, streakProgress } from "./kpiPoints";
 import { compareWeeks } from "./kpiPoints";
 import CoachingSessions from "./components/CoachingSessions";
@@ -140,6 +140,7 @@ export const logAccess = (type, p) => db.logLogin({
 });
 const claimStock = (prizeId) => claimStockRaw(sbFetch, prizeId);
 const releaseStock = (prizeId) => releaseStockRaw(sbFetch, prizeId);
+const applyStockEdit = (prizeId, before, after) => applyStockEditRaw(sbFetch, prizeId, before, after);
 
 
 
@@ -1348,14 +1349,17 @@ function Profile({user,onUpdate,toast,shop,weeklyMetrics,riddleAnswers,taskSubmi
 function PrizesTab({prizes,setPrizes,pf,setPf,addPrize,updPz,toast,inp}){
   const [editingId,setEditingId]=useState(null);
   const [ef,setEf]=useState({name:"",emoji:"",pts:0,stock:0,minLevel:1,description:""});
+  const [stock0,setStock0]=useState(0);
 
   const startEdit=(p)=>{
     setEditingId(p.id);
+    setStock0(p.stock??0);
     setEf({name:p.name||"",emoji:p.emoji||"🎁",pts:p.points_cost||p.pts||0,stock:p.stock??0,minLevel:p.min_level||1,description:p.description||""});
   };
   const saveEdit=async(id)=>{
     try{
-      await sbFetch(`reward_catalog?id=eq.${id}`,{method:"PATCH",prefer:"return=minimal",body:JSON.stringify({name:ef.name.trim(),emoji:ef.emoji,points_cost:Number(ef.pts)||0,coins_cost:Number(ef.pts)||0,stock:Number(ef.stock),min_level:Number(ef.minLevel)||1,description:ef.description.trim()||null})});
+      await sbFetch(`reward_catalog?id=eq.${id}`,{method:"PATCH",prefer:"return=minimal",body:JSON.stringify({name:ef.name.trim(),emoji:ef.emoji,points_cost:Number(ef.pts)||0,coins_cost:Number(ef.pts)||0,min_level:Number(ef.minLevel)||1,description:ef.description.trim()||null})});
+      await applyStockEdit(id,Number(stock0),Number(ef.stock));
       const updated=await sbFetch("reward_catalog?is_active=eq.true&order=created_at.desc").catch(()=>[]);
       setPrizes(updated||[]);
       setEditingId(null);
