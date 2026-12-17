@@ -62,6 +62,7 @@ const db = {
     body:JSON.stringify({week, activities, published_by:publishedBy, updated_at:new Date().toISOString()})
   }),
   clearBulletin: (id) => sbFetch(`weekly_bulletin?id=eq.${id}`, {method:"PATCH", body:JSON.stringify({activities:[]})}),
+  getReservations: () => sbAll("reward_redemptions?select=reward_id&status=in.(pending,approved)&order=id.asc"),
   getMyRedemptions: (uid) => sbFetch(`reward_redemptions?user_id=eq.${uid}&select=*&order=redeemed_at.desc`),
   getAllRedemptions: () => sbFetch(`reward_redemptions?select=*&order=redeemed_at.desc&limit=5000`),
   // Temporada / canjes extra / accesos (tablas de sql/2026-10-19_categorias_historico.sql;
@@ -752,12 +753,14 @@ function Leaderboard({user,allUsers,shop,coinSettings={},lastEvaluatedWeek}){
   );
 }
 
-function PrizeCard({p,coins,onRedeem,locked=false,lockMsg="",limitReached=false,busy=false}){
+function PrizeCard({p,coins,onRedeem,locked=false,lockMsg="",limitReached=false,busy=false,reserved=0}){
   const cost=p.pts||p.points_cost||0;
   const stock=p.stock!==undefined?p.stock:(p.stock_remaining??0);
   const noStock=stock!==-1&&stock<=0; // -1 means unlimited
   const canBuy=!locked&&!limitReached&&!noStock&&coins>=cost;
   const lastOne=stock===1;
+  // Sin piezas libres pero con canjes pendientes/aprobados: aún puede liberarse una si se cancela
+  const inReview=noStock&&reserved>0;
   return(
     <div style={{display:"flex",alignItems:"center",gap:12,padding:"12px 13px",borderRadius:14,border:`1.5px solid ${locked?"#e8eaf6":canBuy?C.green:C.border}`,background:locked?"#f9fafb":canBuy?`${C.green}06`:C.bg,marginBottom:10,opacity:locked||noStock?0.65:1,transition:"all 0.2s"}}>
       <div style={{width:50,height:50,borderRadius:12,background:locked?"#e8eaf6":`linear-gradient(135deg,${C.blue}18,${C.red}10)`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:28,flexShrink:0,border:`1.5px solid ${locked?C.border:C.blue}20`}}>
@@ -767,7 +770,8 @@ function PrizeCard({p,coins,onRedeem,locked=false,lockMsg="",limitReached=false,
         <div style={{color:locked?C.muted:C.text,fontWeight:700,fontSize:14,marginBottom:3}}>{p.name}</div>
         {p.description&&<div style={{color:C.muted,fontSize:11,marginBottom:4,lineHeight:1.4}}>{p.description}</div>}
         <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
-          {noStock?<span style={{color:C.red,fontSize:11,fontWeight:700}}>Agotado</span>
+          {inReview?<span style={{color:C.yellow,fontSize:11,fontWeight:700}}>⏳ En revisión</span>
+            :noStock?<span style={{color:C.red,fontSize:11,fontWeight:700}}>Agotado</span>
             :stock===-1?<span style={{color:C.muted,fontSize:11}}>Disponible</span>
             :lastOne?<span style={{color:C.red,fontSize:11,fontWeight:800}}>🔥 ¡Último disponible!</span>
             :<span style={{color:C.muted,fontSize:11}}>Quedan {stock}</span>}
@@ -780,7 +784,7 @@ function PrizeCard({p,coins,onRedeem,locked=false,lockMsg="",limitReached=false,
         </div>
         {locked
           ?<span style={{color:C.muted,fontSize:11,fontWeight:600}}>{lockMsg}</span>
-          :<Btn onClick={()=>onRedeem(p)} disabled={!canBuy||busy} color={canBuy?C.red:"#9ca3af"} sm>{noStock?"Agotado":limitReached?"Sin canjes":canBuy?"Canjear":"Sin coins"}</Btn>
+          :<Btn onClick={()=>onRedeem(p)} disabled={!canBuy||busy} color={canBuy?C.red:"#9ca3af"} sm>{inReview?"En revisión":noStock?"Agotado":limitReached?"Sin canjes":canBuy?"Canjear":"Sin coins"}</Btn>
         }
       </div>
     </div>
@@ -792,12 +796,16 @@ function Rewards({user,prizes,onRedeem,weeklyMetrics,riddleAnswers,taskSubmissio
   const [myRedemptions,setMyRedemptions]=useState([]);
   const [seasonStart,setSeasonStart]=useState(null);
   const [extra,setExtra]=useState(0);
+  const [reserved,setReserved]=useState({}); // reward_id -> canjes pendientes/aprobados (piezas apartadas)
+  const [liveStock,setLiveStock]=useState({}); // stock fresco de la base (la lista de premios puede estar vieja)
   const [busy,setBusy]=useState(false);
   const reload=async()=>{
-    const [reds,ss,un]=await Promise.all([db.getMyRedemptions(user.id).catch(()=>[]),db.getSeasonStart(),db.getMyUnlocks(user.game_id||user.username||"")]);
+    const [reds,ss,un,resv,fresh]=await Promise.all([db.getMyRedemptions(user.id).catch(()=>[]),db.getSeasonStart(),db.getMyUnlocks(user.game_id||user.username||""),db.getReservations().catch(()=>[]),db.getPrizes().catch(()=>null)]);
     setMyRedemptions(reds||[]);setSeasonStart(ss);setExtra(extraRedemptions(un||[],ss));
+    const rv={};(resv||[]).forEach(x=>{rv[x.reward_id]=(rv[x.reward_id]||0)+1;});setReserved(rv);
+    if(Array.isArray(fresh)){const st={};fresh.forEach(x=>{st[x.id]=x.stock;});setLiveStock(st);}
   };
-  useEffect(()=>{reload();},[user.id]);
+  useEffect(()=>{reload();const t=setInterval(()=>{if(!document.hidden)reload();},30000);return()=>clearInterval(t);},[user.id]);
   const sc=calcScoreCoins(weeklyMetrics,riddleAnswers,taskSubmissions,user.kudos,user.gold_kudos,user.referrals,coinSettings,activityRegistrations);
   const earned=sc.coins;
   const seasonReds=inSeason(myRedemptions,seasonStart);
@@ -900,7 +908,7 @@ function Rewards({user,prizes,onRedeem,weeklyMetrics,riddleAnswers,taskSubmissio
               <span style={{color:C.muted,fontSize:11}}>{items.length} premios · {range(items)}</span>
             </div>
             {locked&&<div style={{color:C.muted,fontSize:11,fontWeight:700,marginBottom:8}}>🔒 Se abre con {CATEGORY_GATES[n]} coins ganados en el trimestre — llevas {earned}.</div>}
-            {items.map(p=><PrizeCard key={p.id} p={p} coins={coins} onRedeem={handleRedeem} locked={locked} lockMsg={`Faltan ${Math.max(0,CATEGORY_GATES[n]-earned)} ganados`} limitReached={limitReached} busy={busy}/>)}
+            {items.map(p=><PrizeCard key={p.id} p={liveStock[p.id]!==undefined?{...p,stock:liveStock[p.id]}:p} reserved={reserved[p.id]||0} coins={coins} onRedeem={handleRedeem} locked={locked} lockMsg={`Faltan ${Math.max(0,CATEGORY_GATES[n]-earned)} ganados`} limitReached={limitReached} busy={busy}/>)}
           </div>
         );
       })}
@@ -2092,7 +2100,16 @@ function AdminPanel({cu,allUsers,setAllUsers,prizes,setPrizes,shop,notifs,setNot
               if(!window.confirm(`¿Cancelar este canje y devolver ${r.points_spent||0} 🪙 a ${u?.name||"el agente"}?`))return;
               // Step 1: mark cancelled in DB — continue with refunds even if this fails
               let statusOk=false;
-              try{await patchStatus("cancelled");statusOk=true;}
+              try{
+                // Cambio condicional: solo si en la base el canje sigue pendiente o aprobado.
+                // Si otro admin ya lo canceló no se devuelven coins ni stock por segunda vez.
+                let moved=null;
+                try{moved=await sbFetch(`reward_redemptions?id=eq.${r.id}&status=in.(pending,approved)`,{method:"PATCH",body:JSON.stringify({status:"cancelled"})});}
+                catch(err){toast("No se pudo cancelar, no se devolvió nada: "+(err?.message||"error"));console.error("[cancel step1]",err);return;}
+                if(!Array.isArray(moved)||moved.length!==1){toast("Este canje ya fue cancelado o cambió de estado. No se devolvió nada.");reloadCanjes();return;}
+                setAllRedemptions(prev=>prev.map(x=>x.id===r.id?{...x,status:"cancelled"}:x));
+                statusOk=true;
+              }
               catch(e){
                 console.error("[cancel step1 - continuing with refunds]",e);
                 console.info("%c[FIX] Ejecuta esto en Supabase SQL Editor:\nALTER TABLE reward_redemptions DROP CONSTRAINT IF EXISTS reward_redemptions_status_check;\nALTER TABLE reward_redemptions ADD CONSTRAINT reward_redemptions_status_check CHECK (status IN ('pending','approved','delivered','cancelled'));","color:orange;font-weight:bold");
@@ -2110,7 +2127,7 @@ function AdminPanel({cu,allUsers,setAllUsers,prizes,setPrizes,shop,notifs,setNot
                 const freshPrize=await sbFetch(`reward_catalog?id=eq.${r.reward_id}&select=id,stock`).catch(()=>[]);
                 const currentStock=freshPrize?.[0]?.stock;
                 if(currentStock!=null&&currentStock!==-1){
-                  await sbFetch(`reward_catalog?id=eq.${r.reward_id}`,{method:"PATCH",prefer:"return=minimal",body:JSON.stringify({stock:currentStock+1})});
+                  await releaseStock(r.reward_id);
                   const updated=await db.getPrizes();setPrizes(updated||[]);
                 }
               }catch(e){console.error("[cancel step3 stock]",e);}
@@ -2185,11 +2202,13 @@ function AdminPanel({cu,allUsers,setAllUsers,prizes,setPrizes,shop,notifs,setNot
             const cancelStaff=async()=>{
               if(!window.confirm(`¿Cancelar este canje de staff?`))return;
               try{
-                await patchStaffStatus("cancelled");
+                const movedS=await sbFetch(`staff_redemptions?id=eq.${r.id}&status=in.(pending,approved)`,{method:"PATCH",body:JSON.stringify({status:"cancelled"})});
+                if(!Array.isArray(movedS)||movedS.length!==1){toast("Este canje ya fue cancelado o cambió de estado. No se repuso nada.");reloadCanjes();return;}
+                setAllStaffRed(prev=>prev.map(x=>x.id===r.id?{...x,status:"cancelled"}:x));
                 const freshPrize=await sbFetch(`reward_catalog?id=eq.${r.reward_id}&select=id,stock`).catch(()=>[]);
                 const currentStock=freshPrize?.[0]?.stock;
                 if(currentStock!=null&&currentStock!==-1){
-                  await db.updatePrize(r.reward_id,{stock:currentStock+1});
+                  await releaseStock(r.reward_id);
                   const updated=await db.getPrizes();setPrizes(updated||[]);
                 }
                 toast("Canje cancelado");
