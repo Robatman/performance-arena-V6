@@ -1728,18 +1728,34 @@ function AdminPanel({cu,allUsers,setAllUsers,prizes,setPrizes,shop,notifs,setNot
   },[isSA]);
   const [allStaffRed,setAllStaffRed]=useState([]);
   const [canjeSearch,setCanjeSearch]=useState("");
+  // profiles.full_name = game_id para casi todos (el Excel no trae nombres); el nombre real
+  // es el que el agente escribió al registrarse en una actividad (el más reciente gana).
+  const [regNames,setRegNames]=useState({});
+  useEffect(()=>{
+    if(tab!=="users"&&tab!=="canjes")return;
+    sbAll("activity_registrations?select=game_id,full_name&full_name=not.is.null&order=id.asc").then(d=>{
+      const m={};
+      (d||[]).forEach(r=>{const k=String(r.game_id||"").toLowerCase();const n=String(r.full_name||"").trim();if(k&&n)m[k]=n;});
+      setRegNames(m);
+    }).catch(()=>{});
+  },[tab]);
+  const realName=u=>{
+    const gid=String(u?.game_id||"").trim();const n=String(u?.name||"").trim();
+    if(n&&n.toLowerCase()!==gid.toLowerCase())return n;
+    return regNames[gid.toLowerCase()]||"";
+  };
   const canjesFiltered=allRedemptions.filter(r=>{
     if(!canjeSearch.trim())return true;
     const u=allUsers.find(x=>x.id===r.user_id);const pz=prizes.find(p=>p.id===r.reward_id);
-    return `${u?.name||""} ${u?.game_id||r.game_id||""} ${pz?.name||r.reward_name||""} ${r.status}`.toLowerCase().includes(canjeSearch.toLowerCase());
+    return `${u?.name||""} ${realName(u)} ${u?.project||""} ${u?.game_id||r.game_id||""} ${pz?.name||r.reward_name||""} ${r.status}`.toLowerCase().includes(canjeSearch.toLowerCase());
   });
   // Exporta el historial completo de canjes (quién, qué, cuándo con hora, cuánto, estado) a CSV
   const exportCanjes=()=>{
     const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
-    const lines=[["fecha_hora","agente","game_id","premio","categoria","coins","estado"].join(",")];
+    const lines=[["fecha_hora","agente","game_id","campana","premio","categoria","coins","estado"].join(",")];
     allRedemptions.forEach(r=>{
       const u=allUsers.find(x=>x.id===r.user_id);const pz=prizes.find(p=>p.id===r.reward_id);
-      lines.push([q(r.redeemed_at?new Date(r.redeemed_at).toLocaleString("es-MX"):""),q(u?.name||r.user_id),q(u?.game_id||r.game_id||""),q(pz?.name||r.reward_name||""),q(r.category||pz?.min_level||""),q(r.points_spent||r.coins_spent||0),q(r.status)].join(","));
+      lines.push([q(r.redeemed_at?new Date(r.redeemed_at).toLocaleString("es-MX"):""),q(realName(u)||u?.name||r.user_id),q(u?.game_id||r.game_id||""),q(u?.project||""),q(pz?.name||r.reward_name||""),q(r.category||pz?.min_level||""),q(r.points_spent||r.coins_spent||0),q(r.status)].join(","));
     });
     const blob=new Blob(["\ufeff"+lines.join("\n")],{type:"text/csv;charset=utf-8"});
     const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`canjes_${new Date().toISOString().slice(0,10)}.csv`;a.click();URL.revokeObjectURL(a.href);
@@ -1903,12 +1919,12 @@ function AdminPanel({cu,allUsers,setAllUsers,prizes,setPrizes,shop,notifs,setNot
           const kudosCoins=(u.kudos||0)+(u.gold_kudos||0)*5;
           const refCoins=((u.referrals||[]).reduce((s,r)=>s+(r.approved?5:1),0));
           return(
-          <Card key={u.id} data-user-row={`${u.name} ${u.game_id||""} ${u.project||""}`} style={{marginBottom:10,opacity:u.active?1:0.7,border:`1.5px solid ${u.active?C.blue+"33":C.red+"55"}`}}>
+          <Card key={u.id} data-user-row={`${u.name} ${realName(u)} ${u.game_id||""} ${u.project||""}`} style={{marginBottom:10,opacity:u.active?1:0.7,border:`1.5px solid ${u.active?C.blue+"33":C.red+"55"}`}}>
             {/* Header row */}
             <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:10}}>
               <Av av={u.avatar} sz={42} shop={DEFAULT_SHOP}/>
               <div style={{flex:1,minWidth:0}}>
-                <div style={{color:C.text,fontWeight:700,fontSize:14}}>{u.name}{u.id===cu.id&&<span style={{color:C.blue,fontSize:10}}> (tu)</span>}</div>
+                <div style={{color:C.text,fontWeight:700,fontSize:14}}>{realName(u)||u.name}{u.id===cu.id&&<span style={{color:C.blue,fontSize:10}}> (tu)</span>}</div>
                 <div style={{color:C.muted,fontSize:11,marginTop:2,display:"flex",gap:8,flexWrap:"wrap"}}>
                   <span>📋 {u.project||<span style={{fontStyle:"italic"}}>Sin campaña</span>}</span>
                   {u.game_id&&<span>🎮 {u.game_id}</span>}
@@ -2131,7 +2147,8 @@ function AdminPanel({cu,allUsers,setAllUsers,prizes,setPrizes,shop,notifs,setNot
               <Card key={r.id||i} style={{marginBottom:8,borderLeft:borderColor[r.status]}}>
                 <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8}}>
                   <div style={{flex:1,minWidth:0}}>
-                    <div style={{color:C.text,fontWeight:700,fontSize:13}}>{u?.name||r.user_id}{(u?.game_id||r.game_id)&&<span style={{color:C.muted,fontWeight:600,fontSize:11}}> · {u?.game_id||r.game_id}</span>}</div>
+                    <div style={{color:C.text,fontWeight:700,fontSize:13}}>{realName(u)||u?.name||r.user_id}{(u?.game_id||r.game_id)&&<span style={{color:C.muted,fontWeight:600,fontSize:11}}> · {u?.game_id||r.game_id}</span>}</div>
+                    <div style={{color:C.muted,fontSize:11,marginTop:2}}>📋 {u?.project||<span style={{fontStyle:"italic"}}>Sin campaña</span>}</div>
                     <div style={{display:"flex",alignItems:"center",gap:6,marginTop:3}}>
                       <span style={{fontSize:16}}>{prizeEmoji}</span>
                       <span style={{color:C.text,fontSize:13,fontWeight:600}}>{prizeName}</span>
@@ -2198,7 +2215,10 @@ function AdminPanel({cu,allUsers,setAllUsers,prizes,setPrizes,shop,notifs,setNot
               <Card key={r.id||i} style={{marginBottom:8,borderLeft:borderColor[r.status]}}>
                 <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8}}>
                   <div style={{flex:1,minWidth:0}}>
-                    <div style={{color:C.text,fontWeight:700,fontSize:13}}>{r.staff_game_id}</div>
+                    {(()=>{const sp=(allStaff||[]).find(s=>(s.gameId||s.game_id)===r.staff_game_id);return<>
+                      <div style={{color:C.text,fontWeight:700,fontSize:13}}>{sp?.name&&sp.name!==r.staff_game_id?sp.name:r.staff_game_id}{sp?.name&&sp.name!==r.staff_game_id&&<span style={{color:C.muted,fontWeight:600,fontSize:11}}> · {r.staff_game_id}</span>}</div>
+                      <div style={{color:C.muted,fontSize:11,marginTop:2}}>📋 {sp?.project||<span style={{fontStyle:"italic"}}>Sin campaña</span>}</div>
+                    </>;})()}
                     <div style={{display:"flex",alignItems:"center",gap:6,marginTop:3}}>
                       <span style={{fontSize:16}}>{prizeEmoji}</span>
                       <span style={{color:C.text,fontSize:13,fontWeight:600}}>{prizeName}</span>
