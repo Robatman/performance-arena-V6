@@ -41,8 +41,11 @@ export default function CoachUsageBoard({ allUsers, myCoachId = null, isAdmin = 
         const q = `app_logins?select=game_id,user_type,logged_in_at&user_type=eq.agent&logged_in_at=gte.${encodeURIComponent(wk.effStart.toISOString())}&logged_in_at=lt.${encodeURIComponent(wk.end.toISOString())}&order=logged_in_at.asc,id.asc`;
         setLogins(await pageAll(sbFetch, q));
         // Semana del Excel: quién estuvo excusado (vacaciones, incapacidad, MSL) y si ya se cargó
-        const label = isoWeekLabel(wk.start);
-        const wkRows = await pageAll(sbFetch, `weekly_metrics?select=game_id,attendance_status,flag&week=eq.${encodeURIComponent(label)}&order=id.asc`).catch(() => []);
+        // La carga puede llamarse "W49-2026" o "NOVEMBER_22-NOVEMBER_28" (semana de domingo a sábado)
+        const sunday = new Date(wk.start.getFullYear(), wk.start.getMonth(), wk.start.getDate() - 1);
+        const byDate = `${sunday.toLocaleDateString("en-US", { month: "long" }).toUpperCase()}_${sunday.getDate()}-*`;
+        const either = `(week.eq.${isoWeekLabel(wk.start)},week.ilike.${byDate})`;
+        const wkRows = await pageAll(sbFetch, `weekly_metrics?select=game_id,attendance_status,flag&or=${encodeURIComponent(either)}&order=id.asc`).catch(() => []);
         setWeekLoaded(wkRows.length > 0);
         setExcusedRows(wkRows.filter((r: any) => r.attendance_status === "excused" || r.flag === "msl"));
       } catch (e) { setLogins([]); setErr(true); }

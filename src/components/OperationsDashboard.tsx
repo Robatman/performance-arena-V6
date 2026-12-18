@@ -1,4 +1,5 @@
 // v3
+import { compareWeeks } from "../kpiPoints";
 import { useState, useEffect } from "react";
 import { pageAll } from "../pageAll";
 
@@ -69,7 +70,7 @@ export default function OperationsDashboard({ user }: { user: any }) {
     setLoading(true);
     const data = await pageAll(sbFetch, "weekly_metrics?select=*&order=week.desc,id.asc").catch(() => []);
     const arr  = Array.isArray(data) ? data : [];
-    const uniqueWeeks = [...new Set(arr.map((d: any) => d.week))].sort().reverse() as string[];
+    const uniqueWeeks = [...new Set(arr.map((d: any) => d.week))].sort((a: any, b: any) => compareWeeks(b, a)) as string[];
     setAllMetrics(arr);
     setWeeks(uniqueWeeks);
     if (uniqueWeeks.length > 0) setWeek(uniqueWeeks[0]);

@@ -33,11 +33,29 @@ export const STREAK_MIN_PTS = KPI_WEEK_MAX * STREAK_BONUS.minPct; // 170 de 200
 
 export type WeekRow = { week: string; total: number; excused: boolean };
 
-// "W42-2026" -> 202642 (para ordenar); cualquier otra etiqueta no se usa.
-export const weekOrder = (label: string): number | null => {
-  const m = /^W(\d{1,2})-(\d{4})$/.exec(label || "");
-  return m ? Number(m[2]) * 100 + Number(m[1]) : null;
+// Número para ordenar semanas (AAAASS). Hay dos formatos guardados:
+//   "W45-2026"                -> 202645
+//   "NOVEMBER_1-NOVEMBER_7"   -> semana ISO en que se carga (inicio + 8 días), así continúa
+//                                la numeración de las etiquetas W. El año se deduce de la fecha actual.
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+export const weekOrder = (label: string, now = new Date()): number | null => {
+  const w = /^W(\d{1,2})-(\d{4})$/i.exec(label || "");
+  if (w) return Number(w[2]) * 100 + Number(w[1]);
+  const m = /^([a-z]+)_(\d{1,2})-[a-z]+_\d{1,2}$/i.exec(label || "");
+  const month = m ? MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) : -1;
+  if (!m || month < 0) return null;
+  let year = now.getFullYear();
+  if (new Date(year, month, Number(m[2])).getTime() - now.getTime() > 31 * 86400000) year--;
+  const d = new Date(year, month, Number(m[2]) + 8);
+  d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7)); // jueves de esa semana ISO
+  const isoYear = d.getFullYear();
+  const first = new Date(isoYear, 0, 4);
+  const n = 1 + Math.round(((d.getTime() - first.getTime()) / 86400000 - 3 + ((first.getDay() + 6) % 7)) / 7);
+  return isoYear * 100 + n;
 };
+
+// Más antigua primero.
+export const compareWeeks = (a: string, b: string) => (weekOrder(a) ?? 0) - (weekOrder(b) ?? 0) || String(a).localeCompare(String(b));
 
 const orderedWeeks = (rows: WeekRow[]): WeekRow[] => {
   const seen = new Map<string, WeekRow>();
